@@ -15,7 +15,7 @@ SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tcm-books-
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dist')
 SITE = '中医百草林'
 SITE_EN = 'Zhongyi Baicaolin'
-SITE_URL = 'https://zhongyi-baicaolin.pages.dev'
+SITE_URL = 'https://www.zybcl.com'
 
 # ---------------- 分类规则 ----------------
 CATEGORIES = [
