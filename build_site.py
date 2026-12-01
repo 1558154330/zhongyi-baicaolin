@@ -11,6 +11,11 @@ import re
 import shutil
 import time
 
+try:
+    import zhconv  # 繁简转换（道德经原文为繁体）
+except ImportError:
+    zhconv = None
+
 SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tcm-books-data')
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'dist')
 SITE = '中医百草林'
@@ -44,6 +49,55 @@ def classify(title):
 
 CAT_NAMES = {s: n for s, n, _ in CATEGORIES}
 CAT_ORDER = [s for s, _, _ in CATEGORIES]
+
+# ---------------- 国学经典书单 ----------------
+# 结构：(部类, [(朝代, 书名, 作者), ...])；书目参照通行经史子集分类
+GUOXUE = [
+    ('经部', [
+        ('周', '诗经', '佚名'), ('周', '尚书', '先秦诸子'), ('西周', '周易', '姬昌'),
+        ('春秋', '仪礼', '佚名'), ('春秋', '左传', '左丘明'), ('春秋', '大学', '曾子'),
+        ('战国', '中庸', '子思'), ('战国', '孝经', '孔子及弟子'),
+        ('春秋战国', '论语', '孔子及弟子'), ('战国', '孟子', '孟轲'),
+        ('战国', '尔雅', '佚名'), ('西汉', '礼记', '戴圣'), ('南宋', '大学章句', '朱熹'),
+    ]),
+    ('史部', [
+        ('春秋', '国语', '左丘明'), ('战国', '山海经', '佚名'), ('战国', '穆天子传', '佚名'),
+        ('西汉', '史记', '司马迁'), ('西汉', '战国策', '刘向'), ('北魏', '水经注', '郦道元'),
+        ('北魏', '洛阳伽蓝记', '杨衒之'), ('唐', '史通', '刘知几'), ('唐', '贞观政要', '吴兢'),
+        ('清', '文史通义', '章学诚'), ('清', '书目答问', '张之洞'),
+    ]),
+    ('子部', [
+        ('春秋', '老子', '李耳'), ('春秋', '孙子兵法', '孙武'), ('战国', '墨子', '墨翟'),
+        ('战国', '列子', '列御寇'), ('战国', '庄子', '庄周'), ('战国', '尹文子', '尹文'),
+        ('战国', '鬼谷子', '王诩'), ('战国', '公孙龙子', '公孙龙'), ('战国', '吕氏春秋', '吕不韦'),
+        ('战国', '荀子', '荀况'), ('战国', '韩非子', '韩非'), ('西汉', '新书', '贾谊'),
+        ('西汉', '淮南子', '刘安'), ('西汉', '法言', '扬雄'), ('西汉', '九章算术', '张苍等'),
+        ('东汉', '四十二章经', '迦叶摩腾等译'), ('东汉', '周易参同契', '魏伯阳'),
+        ('东晋', '搜神记', '干宝'), ('东晋', '黄庭经', '魏华存'), ('东晋', '金刚经', '鸠摩罗什译'),
+        ('北朝', '阴符经', '旧题黄帝'), ('南朝', '世说新语', '刘义庆'), ('北齐', '颜氏家训', '颜之推'),
+        ('唐', '心经', '玄奘译'), ('唐', '六祖坛经', '惠能'), ('唐', '游仙窟', '张鷟'),
+        ('战国', '黄帝内经', '佚名'), ('唐', '茶经', '陆羽'), ('唐', '乐府杂录', '段安节'),
+        ('北宋', '太上感应篇', '李昌龄'), ('北宋', '洛阳牡丹记', '欧阳修'), ('北宋', '林泉高致', '郭熙'),
+        ('北宋', '棋经十三篇', '张拟'), ('南宋', '近思录', '朱熹、吕祖谦'),
+        ('元末明初', '水浒传', '施耐庵'), ('元末明初', '三国演义', '罗贯中'), ('元末明初', '西游记', '吴承恩'),
+        ('清', '聊斋志异', '蒲松龄'), ('清', '红楼梦', '曹雪芹、高鹗'),
+    ]),
+    ('集部', [
+        ('战国', '楚辞', '屈原'), ('南朝', '文心雕龙', '刘勰'), ('南朝', '诗品', '钟嵘'),
+        ('唐', '二十四诗品', '司空图'), ('北宋', '六一诗话', '欧阳修'), ('南宋', '绝妙好词', '周密'),
+        ('元', '西厢记', '王实甫'), ('元', '窦娥冤', '关汉卿'), ('明', '牡丹亭', '汤显祖'),
+        ('清', '古文观止', '吴楚材、吴调侯'), ('清', '唐诗三百首', '蘅塘退士'),
+        ('清', '六朝文絜', '许梿'), ('清', '人间词话', '王国维'),
+    ]),
+    ('其他', [
+        ('南朝梁', '千字文', '周兴嗣'), ('北宋', '百家姓', '佚名'), ('南宋', '千家诗', '刘克庄'),
+        ('南宋', '三字经', '王应麟'), ('明', '增广贤文', '佚名'), ('清', '声律启蒙', '车万育'),
+    ]),
+]
+GUOXUE_COUNT = sum(len(v) for _, v in GUOXUE)
+# 首页精选（书名 → 为「老子」时指向道德经专页）
+GUOXUE_FEATURED = ['老子', '论语', '庄子', '诗经', '史记', '孙子兵法',
+                   '楚辞', '黄帝内经', '六祖坛经', '世说新语', '唐诗三百首', '三字经']
 
 # ---------------- 文本清洗 ----------------
 IMG_REF = re.compile(r'\\p\S*')
@@ -99,6 +153,23 @@ def fmt_meta(b):
 def para_html(paras):
     return '\n'.join(f'<p>{esc(p)}</p>' for p in paras)
 
+def gx_local_num(title, books):
+    """国学书目若本地书库有对应古籍，返回编号；《老子》返回 'ddj' 指向道德经专页。
+    仅允许「完全同名」或「标题以书名开头」（且书名≥3字），避免「新书」这类泛词误配。"""
+    if title == '老子':
+        return 'ddj'
+    for b in books:
+        if b['title'] == title:
+            return b['num']
+    if len(title) >= 3:
+        for b in books:
+            if b['title'].startswith(title):
+                return b['num']
+    return None
+
+def gx_display(title):
+    return '老子（道德经）' if title == '老子' else title
+
 # ---------------- 页面模板 ----------------
 CSS = """
 :root{--bg:#f7f2e7;--card:#fffdf6;--ink:#2b2620;--soft:#6b5f52;--accent:#9e2b25;--rule:#e3d9c4;--green:#2f4f4f}
@@ -151,6 +222,28 @@ section.block{padding:2.6rem 0 1rem}
 footer.site{border-top:1px solid var(--rule);margin-top:3rem;padding:2rem 0 3rem;color:var(--soft);font-size:.85rem;text-align:center}
 footer.site a{color:var(--soft)}
 @media(max-width:640px){.hero h1{font-size:2rem}.toc ol{columns:1}}
+/* 国学经典 */
+.gx-intro{background:var(--card);border:1px solid var(--rule);border-radius:8px;padding:1.2rem 1.5rem;color:var(--soft);font-size:.95rem;line-height:1.9;margin-bottom:2rem}
+.gx-intro b{color:var(--accent)}
+.gx-block{margin-top:2.2rem}
+.gx-block h2{font-size:1.2rem;color:var(--green);letter-spacing:.1em;border-left:4px solid var(--accent);padding-left:.7rem;margin-bottom:1rem}
+.gx-block h2 small{color:var(--soft);font-weight:400;font-size:.8rem;margin-left:.6rem}
+.gx-list{display:flex;flex-wrap:wrap;gap:.6rem}
+.gx-item{display:inline-flex;align-items:baseline;gap:.45rem;background:var(--card);border:1px solid var(--rule);border-radius:999px;padding:.4rem 1rem;font-size:.92rem;color:var(--ink)}
+a.gx-item:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}
+.gx-item .dy{color:var(--soft);font-size:.78rem}
+.gx-item .au{color:var(--soft);font-size:.76rem}
+.gx-item.read{border-color:var(--accent)}
+.gx-item.read::after{content:'可读';font-size:.7rem;background:var(--accent);color:#fff;border-radius:999px;padding:0 .45rem;margin-left:.25rem}
+.gx-item.soon{opacity:.6}
+.ddj-hero{text-align:center;padding:3rem 0 1.5rem;border-bottom:1px solid var(--rule)}
+.ddj-hero h1{font-size:2.4rem;letter-spacing:.4em}
+.ddj-hero .m{color:var(--soft);margin-top:.8rem;letter-spacing:.1em;font-size:.95rem}
+.ddj-toc{columns:2;column-gap:2.4rem;margin-top:.8rem;font-size:.92rem}
+.ddj-toc a{display:block;padding:.18rem 0;color:var(--soft)}
+.ddj-toc a:hover{color:var(--accent)}
+.ddj-chap h2{font-size:1.2rem;color:var(--green);margin:2.2rem 0 1rem;border-left:4px solid var(--accent);padding-left:.7rem}
+.ddj-chap p{text-indent:2em;margin:.6rem 0;font-size:1.02rem}
 """
 
 HEADER = """<!doctype html>
@@ -172,7 +265,7 @@ HEADER = """<!doctype html>
 <header class="site"><div class="container nav">
 <a class="brand" href="/">中医<em>百草林</em></a>
 <nav class="nav-links">
-<a href="/">首页</a><a href="/books.html">全部书目</a><a href="/about.html">关于</a>
+<a href="/">首页</a><a href="/books.html">全部书目</a><a href="/guoxue.html">国学经典</a><a href="/about.html">关于</a>
 </nav>
 </div></header>
 """
@@ -207,6 +300,7 @@ def main():
         shutil.rmtree(OUT)
     os.makedirs(os.path.join(OUT, 'book'))
     os.makedirs(os.path.join(OUT, 'category'))
+    os.makedirs(os.path.join(OUT, 'guoxue'))
     with open(os.path.join(OUT, 'favicon.svg'), 'w', encoding='utf-8') as f:
         f.write(FAVICON)
     with open(os.path.join(OUT, 'style.css'), 'w', encoding='utf-8') as f:
@@ -235,7 +329,7 @@ def main():
 
     # ---- 首页 ----
     site_ld = [{'@context': 'https://schema.org', '@type': 'WebSite', 'name': SITE,
-                'url': SITE_URL, 'description': '中医古籍在线阅读图书馆，收录 701 部中医古籍约 1.75 亿字，免费在线阅读。'},
+                'url': SITE_URL, 'description': f'中医古籍在线阅读图书馆，收录 {BOOK_COUNT} 部中医古籍约 1.75 亿字，另有国学经典栏目（含《道德经》全文），免费在线阅读。'},
                {'@context': 'https://schema.org', '@type': 'Organization', 'name': SITE, 'url': SITE_URL}]
     hero = f"""
 <div class="hero"><div class="container">
@@ -262,9 +356,26 @@ def main():
 <div class="sec-head"><h2>{name}</h2><a href="/category/{slug}.html">共 {len(bs)} 部 · 更多 »</a></div>
 <div class="book-grid">{items}</div>
 </section>""")
-    body = hero + ''.join(sections)
+    # ---- 首页：国学经典板块 ----
+    gx_lookup = {name: (dy, au) for _, items in GUOXUE for dy, name, au in items}
+    feat_items = []
+    for name in GUOXUE_FEATURED:
+        dy, au = gx_lookup[name]
+        num = gx_local_num(name, books)
+        href = '/guoxue/daodejing.html' if num == 'ddj' else (f'/book/{num}.html' if isinstance(num, int) else f'/guoxue.html#gx-{name}')
+        cls = 'gx-item read' if (num == 'ddj' or isinstance(num, int)) else 'gx-item'
+        feat_items.append(
+            f'<a class="{cls}" href="{href}"><span class="dy">{esc(dy)}</span>'
+            f'{esc(gx_display(name))}<span class="au">{esc(au)}</span></a>')
+    gx_section = f"""
+<section class="block container">
+<div class="sec-head"><h2>国学经典</h2><a href="/guoxue.html">共 {GUOXUE_COUNT} 部 · 更多 »</a></div>
+<p class="sub">经史子集，中华典籍之源。读《道德经》悟「道法自然」，诵《论语》知仁义礼乐，与中医古籍互为表里。</p>
+<div class="gx-list">{''.join(feat_items)}</div>
+</section>"""
+    body = hero + ''.join(sections) + gx_section
     with open(os.path.join(OUT, 'index.html'), 'w', encoding='utf-8') as f:
-        f.write(page(SITE, f'{SITE}：收录 {BOOK_COUNT} 部中医古籍约 1.75 亿字，本草、方剂、医经、针灸、医案分类全文在线阅读。', body, SITE_URL + '/', jsonld=site_ld))
+        f.write(page(SITE, f'{SITE}：收录 {BOOK_COUNT} 部中医古籍约 1.75 亿字，另设国学经典栏目（含《道德经》全文），本草、方剂、医经、针灸、医案分类在线阅读。', body, SITE_URL + '/', jsonld=site_ld))
 
     # ---- 全部书目页（含搜索） ----
     rows = '\n'.join(
@@ -370,13 +481,86 @@ q.oninput=apply;apply();
     with open(os.path.join(OUT, 'about.html'), 'w', encoding='utf-8') as f:
         f.write(page('关于', f'关于{SITE}：免费开放的中医古籍线上图书馆。', about, SITE_URL + '/about.html'))
 
+    # ---- 国学经典页 ----
+    gx_blocks = []
+    for part, items in GUOXUE:
+        rows = []
+        for dy, name, au in items:
+            num = gx_local_num(name, books)
+            tip = esc(f'{gx_display(name)}（{dy}·{au}）')
+            aid = f'gx-{name}'
+            label = f'<span class="dy">{esc(dy)}</span>{esc(gx_display(name))}<span class="au">{esc(au)}</span>'
+            if num == 'ddj':
+                rows.append(f'<a class="gx-item read" id="{aid}" href="/guoxue/daodejing.html" title="{tip}">{label}</a>')
+            elif isinstance(num, int):
+                rows.append(f'<a class="gx-item read" id="{aid}" href="/book/{num}.html" title="{tip}">{label}</a>')
+            else:
+                rows.append(f'<span class="gx-item soon" id="{aid}" title="整理中">{label}</span>')
+        gx_blocks.append(
+            f'<section class="gx-block"><h2>{part}<small>共 {len(items)} 部</small></h2>'
+            f'<div class="gx-list">{"".join(rows)}</div></section>')
+    gx_body = (
+        '<div class="container" style="padding-top:1rem"><div class="cat-page">'
+        '<h1>国学经典</h1>'
+        '<div class="gx-intro">'
+        '<p><b>经史子集，中华典籍。</b>国学与中医同源共流——《道德经》言「人法地，地法天，天法道，道法自然」，'
+        '《黄帝内经》承其道而论养生；《周易》穷阴阳之变，医理亦由此出。</p>'
+        f'<p>本栏目收录 {GUOXUE_COUNT} 部国学典籍，依经、史、子、集四部分类编排；'
+        '标有「可读」者已开放全文在线阅读，其余陆续整理上线。</p>'
+        '</div>' + ''.join(gx_blocks) + '</div></div>')
+    with open(os.path.join(OUT, 'guoxue.html'), 'w', encoding='utf-8') as f:
+        f.write(page('国学经典',
+                     f'{SITE}国学经典栏目：收录 {GUOXUE_COUNT} 部经史子集典籍，《道德经》全文在线阅读。',
+                     gx_body, SITE_URL + '/guoxue.html'))
+
+    # ---- 《道德经》全文页 ----
+    ddj_full = []
+    ddj_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'daodejing.txt')
+    if os.path.exists(ddj_path):
+        for line in open(ddj_path, encoding='utf-8'):
+            line = line.strip()
+            if not line or '|' not in line:
+                continue
+            parts = line.split('|', 2)
+            if len(parts) != 3:
+                continue
+            no = int(parts[0])
+            ctitle = zhconv.convert(parts[1], 'zh-cn') if zhconv else parts[1]
+            ctext = zhconv.convert(parts[2], 'zh-cn') if zhconv else parts[2]
+            ddj_full.append((no, ctitle, ctext))
+    ddj_toc = ''.join(f'<a href="#ch{n}">{t}</a>' for n, t, _ in ddj_full)
+    ddj_chaps = ''.join(
+        f'<section class="ddj-chap" id="ch{n}"><h2>{t}</h2><p>{esc(x)}</p></section>'
+        for n, t, x in ddj_full)
+    ddj_ld = {'@context': 'https://schema.org', '@type': 'Book', 'name': '道德经',
+              'alternateName': '老子',
+              'author': {'@type': 'Person', 'name': '老子（李耳）'},
+              'inLanguage': 'zh-CN', 'numberOfPages': len(ddj_full),
+              'description': '《道德经》春秋时期老子所著，道家经典，分《道经》《德经》共八十一章。'}
+    ddj_body = (
+        '<div class="book-page">'
+        '<div class="ddj-hero"><h1>道德经</h1>'
+        '<div class="m">春秋 · 李耳（老子） · 八十一章 · 约五千言</div></div>'
+        '<p class="sub" style="margin-top:1.2rem">《道德经》以「道」为核心，主张道法自然、无为而治，'
+        '是中国哲学与养生思想的源头之一。 &nbsp;<a href="/guoxue.html">← 返回国学经典</a></p>'
+        f'<details class="toc" open><summary>章节目录（共 {len(ddj_full)} 章）</summary><div class="ddj-toc">{ddj_toc}</div></details>'
+        + ddj_chaps +
+        '<div class="book-nav"><a href="/guoxue.html">← 国学经典</a><a href="#ch1">回到第一章 ↑</a></div>'
+        '</div>')
+    with open(os.path.join(OUT, 'guoxue', 'daodejing.html'), 'w', encoding='utf-8') as f:
+        f.write(page('道德经全文 · 八十一章',
+                     '《道德经》全文八十一章在线阅读：春秋老子著，道家经典，道法自然、无为而治。',
+                     ddj_body, SITE_URL + '/guoxue/daodejing.html', ogtype='article', jsonld=ddj_ld))
+    print(f'国学经典：{GUOXUE_COUNT} 部书单，《道德经》{len(ddj_full)} 章')
+
     # ---- 404 ----
     p404 = '<div class="books-page container"><h1>404</h1><p class="sub">页面不存在，<a href="/">返回首页</a></p></div>'
     with open(os.path.join(OUT, '404.html'), 'w', encoding='utf-8') as f:
         f.write(page('页面不存在', '页面不存在', p404, SITE_URL + '/404.html'))
 
     # ---- sitemap / robots ----
-    urls = [SITE_URL + '/', SITE_URL + '/books.html', SITE_URL + '/about.html']
+    urls = [SITE_URL + '/', SITE_URL + '/books.html', SITE_URL + '/guoxue.html',
+            SITE_URL + '/guoxue/daodejing.html', SITE_URL + '/about.html']
     urls += [f'{SITE_URL}/category/{s}.html' for s, _, _ in CATEGORIES if by_cat[s]]
     urls += [f'{SITE_URL}/book/{b["num"]}.html' for b in books]
     sm = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
