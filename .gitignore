@@ -3,3 +3,4 @@ tcm-books-data/
 node_modules/
 __pycache__/
 .wrangler/
+data/guoxue_books.json

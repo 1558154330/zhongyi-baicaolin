@@ -200,11 +200,52 @@ def fmt_meta(b):
 def para_html(paras):
     return '\n'.join(f'<p>{esc(p)}</p>' for p in paras)
 
+# ---------------- 国学经典全文数据（抓取自 qihuang.vip，公有领域古籍） ----------------
+GX_BOOKS = []        # [{id, title, chapters:[{t,p,src}]}, ...]
+GX_BY_TITLE = {}     # 纯书名 -> book
+
+def load_guoxue_books():
+    global GX_BOOKS, GX_BY_TITLE
+    base = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data')
+    parts = sorted(glob.glob(os.path.join(base, 'guoxue', 'part-*.json')))
+    if parts:
+        for p in parts:
+            with open(p, encoding='utf-8') as f:
+                GX_BOOKS.extend(json.load(f))
+    else:
+        path = os.path.join(base, 'guoxue_books.json')
+        if os.path.exists(path):
+            with open(path, encoding='utf-8') as f:
+                GX_BOOKS = json.load(f)
+    if not GX_BOOKS:
+        print('  [提示] 未找到国学全文数据，国学书目将仅有书单', flush=True)
+        return
+    for b in GX_BOOKS:
+        pure = b['title'].split('（')[0].strip()
+        hint = b.get('hint', '').split('（')[0].strip()
+        b['pure'] = pure
+        for k in (pure, hint, b['title']):
+            if k and k not in GX_BY_TITLE:
+                GX_BY_TITLE[k] = b
+    print(f'国学全文：{len(GX_BOOKS)} 部，{sum(len(b["chapters"]) for b in GX_BOOKS)} 章', flush=True)
+
 def gx_local_num(title, books):
-    """国学书目若本地书库有对应古籍，返回编号；《老子》返回 'ddj' 指向道德经专页。
-    仅允许「完全同名」或「标题以书名开头」（且书名≥3字），避免「新书」这类泛词误配。"""
+    """国学书目的可阅读标记：
+    - 'ddj'          → 道德经专页
+    - 'gx-<id>'      → qihuang.vip 抓取的国学全文阅读页
+    - <int>          → 本地中医古籍编号
+    - None           → 暂无全文
+    """
     if title == '老子':
         return 'ddj'
+    # 优先匹配国学全文（精确 → 前缀）
+    if title in GX_BY_TITLE:
+        return 'gx-' + str(GX_BY_TITLE[title]['id'])
+    if len(title) >= 3:
+        for k, b in GX_BY_TITLE.items():
+            if k.startswith(title):
+                return 'gx-' + str(b['id'])
+    # 其次本地中医古籍
     for b in books:
         if b['title'] == title:
             return b['num']
@@ -216,6 +257,19 @@ def gx_local_num(title, books):
 
 def gx_display(title):
     return '老子（道德经）' if title == '老子' else title
+
+def gx_href(num, title):
+    """根据 gx_local_num 的标记返回阅读页链接；无全文返回书单锚点"""
+    if num == 'ddj':
+        return '/guoxue/daodejing.html'
+    if isinstance(num, str) and num.startswith('gx-'):
+        return f'/guoxue/{num[3:]}.html'
+    if isinstance(num, int):
+        return f'/book/{num}.html'
+    return f'/guoxue.html#gx-{title}'
+
+def gx_is_readable(num):
+    return num == 'ddj' or isinstance(num, int) or (isinstance(num, str) and num.startswith('gx-'))
 
 # ---------------- 页面模板 ----------------
 CSS = """
@@ -343,11 +397,11 @@ def page(title, desc, body, canonical, ogtype='website', jsonld=None):
 def main():
     global BOOK_COUNT
     t0 = time.time()
-    if os.path.exists(OUT):
-        shutil.rmtree(OUT)
-    os.makedirs(os.path.join(OUT, 'book'))
-    os.makedirs(os.path.join(OUT, 'category'))
-    os.makedirs(os.path.join(OUT, 'guoxue'))
+    load_guoxue_books()
+    # 不清空 dist：所有页面均覆盖写入，避免批量删除触发环境安全策略
+    os.makedirs(os.path.join(OUT, 'book'), exist_ok=True)
+    os.makedirs(os.path.join(OUT, 'category'), exist_ok=True)
+    os.makedirs(os.path.join(OUT, 'guoxue'), exist_ok=True)
     with open(os.path.join(OUT, 'favicon.svg'), 'w', encoding='utf-8') as f:
         f.write(FAVICON)
     with open(os.path.join(OUT, 'style.css'), 'w', encoding='utf-8') as f:
@@ -409,8 +463,8 @@ def main():
     for name in GUOXUE_FEATURED:
         dy, au = gx_lookup[name]
         num = gx_local_num(name, books)
-        href = '/guoxue/daodejing.html' if num == 'ddj' else (f'/book/{num}.html' if isinstance(num, int) else f'/guoxue.html#gx-{name}')
-        cls = 'gx-item read' if (num == 'ddj' or isinstance(num, int)) else 'gx-item'
+        href = gx_href(num, name)
+        cls = 'gx-item read' if gx_is_readable(num) else 'gx-item'
         feat_items.append(
             f'<a class="{cls}" href="{href}"><span class="dy">{esc(dy)}</span>'
             f'{esc(gx_display(name))}<span class="au">{esc(au)}</span></a>')
@@ -537,10 +591,8 @@ q.oninput=apply;apply();
             tip = esc(f'{gx_display(name)}（{dy}·{au}）')
             aid = f'gx-{name}'
             label = f'<span class="dy">{esc(dy)}</span>{esc(gx_display(name))}<span class="au">{esc(au)}</span>'
-            if num == 'ddj':
-                rows.append(f'<a class="gx-item read" id="{aid}" href="/guoxue/daodejing.html" title="{tip}">{label}</a>')
-            elif isinstance(num, int):
-                rows.append(f'<a class="gx-item read" id="{aid}" href="/book/{num}.html" title="{tip}">{label}</a>')
+            if gx_is_readable(num):
+                rows.append(f'<a class="gx-item read" id="{aid}" href="{gx_href(num, name)}" title="{tip}">{label}</a>')
             else:
                 rows.append(f'<span class="gx-item soon" id="{aid}" title="整理中">{label}</span>')
         gx_blocks.append(
@@ -600,6 +652,46 @@ q.oninput=apply;apply();
                      ddj_body, SITE_URL + '/guoxue/daodejing.html', ogtype='article', jsonld=ddj_ld))
     print(f'国学经典：{GUOXUE_COUNT} 部书单，《道德经》{len(ddj_full)} 章')
 
+    # ---- 82 部国学经典全文阅读页 ----
+    gx_pages = 0
+    for b in GX_BOOKS:
+        chapters = b['chapters']
+        if not chapters:
+            continue
+        pure = b['pure']
+        # 老子指向道德经专页，避免重复；其余生成独立阅读页
+        if pure == '老子':
+            continue
+        # 提取朝代/作者信息（若有）
+        hint = b.get('hint', '')
+        meta_line = hint.replace('（', ' · ').replace('）', '').strip(' ·')
+        toc_items = []
+        chap_html = []
+        for ci, ch in enumerate(chapters):
+            anchor = f'ch{ci}'
+            toc_items.append(f'<li><a href="#{anchor}">{esc(ch["t"])}</a></li>')
+            paras_html = para_html(ch['p'])
+            chap_html.append(f'<div class="chap" id="{anchor}"><h2>{esc(ch["t"])}</h2>{paras_html}</div>')
+        toc = f'<details class="toc" open><summary>章节目录（共 {len(chapters)} 章，点击展开/收起）</summary><ol>{"".join(toc_items)}</ol></details>'
+        ld = {'@context': 'https://schema.org', '@type': 'Book', 'name': pure,
+              'inLanguage': 'zh-CN', 'numberOfPages': len(chapters),
+              'description': f'《{pure}》全文在线阅读，共 {len(chapters)} 章。'}
+        gxbody = (
+            '<div class="book-page">'
+            f'<h1>{esc(pure)}</h1>'
+            f'<div class="book-meta"><span class="cat-tag">国学经典</span><span>{esc(meta_line)} · {len(chapters)} 章</span></div>'
+            '<p class="sub" style="margin:0 0 1.4rem"><a href="/guoxue.html">← 返回国学经典</a></p>'
+            + toc + ''.join(chap_html) +
+            '<div class="book-nav"><a href="/guoxue.html">← 国学经典</a><a href="#ch0">回到开头 ↑</a></div>'
+            '</div>')
+        with open(os.path.join(OUT, 'guoxue', f'{b["id"]}.html'), 'w', encoding='utf-8') as f:
+            f.write(page(f'{pure}全文', f'《{pure}》全文在线阅读，共 {len(chapters)} 章，国学经典典籍。',
+                         gxbody, f'{SITE_URL}/guoxue/{b["id"]}.html', ogtype='article', jsonld=ld))
+        gx_pages += 1
+        if gx_pages % 20 == 0:
+            print(f'  已生成 {gx_pages} 部国学阅读页', flush=True)
+    print(f'国学全文阅读页：{gx_pages} 部')
+
     # ---- 404 ----
     p404 = '<div class="books-page container"><h1>404</h1><p class="sub">页面不存在，<a href="/">返回首页</a></p></div>'
     with open(os.path.join(OUT, '404.html'), 'w', encoding='utf-8') as f:
@@ -610,6 +702,7 @@ q.oninput=apply;apply();
             SITE_URL + '/guoxue/daodejing.html', SITE_URL + '/about.html']
     urls += [f'{SITE_URL}/category/{s}.html' for s, _, _ in CATEGORIES if by_cat[s]]
     urls += [f'{SITE_URL}/book/{b["num"]}.html' for b in books]
+    urls += [f'{SITE_URL}/guoxue/{b["id"]}.html' for b in GX_BOOKS if b['chapters'] and b['pure'] != '老子']
     sm = ['<?xml version="1.0" encoding="UTF-8"?>', '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     sm += [f'<url><loc>{u}</loc></url>' for u in urls]
     sm.append('</urlset>')
