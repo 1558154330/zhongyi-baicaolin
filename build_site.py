@@ -112,8 +112,50 @@ def clean_text(s):
     s = NEIRONG.sub('', s)
     return s
 
+# 无 <篇名> 标签古籍的兜底章节识别规则（行内标题）
+HEADING_PATTERNS = [
+    re.compile(r'^伤寒杂病论卷'),                                     # 桂林古本 卷标题
+    re.compile(r'^辨.{1,24}病脉证并治.'),                            # 辨XX病脉证并治(上/中/下)
+    re.compile(r'^.{1,24}脉证并治'),                                  # 温病/湿病等 脉证并治
+    re.compile(r'^[卷篇第].{0,6}[一二三四五六七八九十百〇零A-Za-z0-9]+$'),  # 卷一/篇二/第三
+    re.compile(r'^[一二三四五六七八九十百]+[、.．]'),                  # 一、二、
+    re.compile(r'^（[一二三四五六七八九十百0-9]+）'),                  # （一）（二）
+    re.compile(r'^【[^】]{2,24}】'),                                   # 【XX小传】
+    re.compile(r'^.{2,16}(原序|序言|自序|叙|序)$'),                    # 序/原序
+    re.compile(r'^(平脉法|六气主客|伤寒例|杂病例)第'),                 # 桂林古本专名
+    re.compile(r'^.{2,12}病(证|脉证)文并方$'),                         # 辅行诀 辨XX病证文并方
+]
+HEADING_EXCLUDE = re.compile(r'[。，、；：？！,.;:]$')                  # 正文句子以标点结尾
+
+def _is_heading(s):
+    if not (2 <= len(s) <= 30):
+        return False
+    if HEADING_EXCLUDE.search(s):
+        return False
+    return any(p.search(s) for p in HEADING_PATTERNS)
+
+def _split_inline_chapters(raw):
+    """按行内标题切分无 <篇名> 标签的古籍，返回 chapters 或 None"""
+    lines = raw.split('\n')
+    idxs = [i for i, l in enumerate(lines) if _is_heading(l.strip())]
+    if len(idxs) < 2:
+        return None
+    chapters = []
+    if idxs[0] > 0:  # 标题前的序言作为「开篇」章
+        pre = [l.strip() for l in lines[:idxs[0]] if l.strip()]
+        pre = [l for l in pre if not l.startswith('-') and len(l) > 3]
+        if pre:
+            chapters.append({'t': '开篇', 'p': pre})
+    for k, start in enumerate(idxs):
+        end = idxs[k + 1] if k + 1 < len(idxs) else len(lines)
+        title = lines[start].strip()
+        body = [l.strip() for l in lines[start + 1:end] if l.strip() and not l.strip().startswith('-')]
+        if body:
+            chapters.append({'t': title, 'p': body})
+    return chapters if chapters else None
+
 def parse_book(path):
-    """解析单本古籍：返回 (meta dict, chapters list)"""
+    """解析单本古籍：返回 (meta dict, chapters list, size)"""
     raw = open(path, encoding='gb18030', errors='replace').read()
     raw = clean_text(raw)
     head = raw[:3000]
@@ -122,7 +164,7 @@ def parse_book(path):
         m = re.search(rf'^{key}[：:](.*)$', head, re.M)
         if m and m.group(1).strip():
             meta[{'作者': 'author', '朝代': 'dynasty', '年份': 'year'}[key]] = m.group(1).strip()
-    # 章节切分
+    # 章节切分：优先 <篇名> 标签，其次行内标题，最后整篇兜底
     parts = raw.split('<篇名>')
     chapters = []
     for i, seg in enumerate(parts[1:]):
@@ -133,10 +175,15 @@ def parse_book(path):
         if not title:
             continue
         body_lines = [l for l in lines[1:] if l and not l.startswith('<目录')]
-        # 正文按空行分组为段落，段内硬换行合并
         text = '\n'.join(body_lines)
         paras = [p.strip() for p in re.split(r'\n\s*\n', text) if p.strip()]
         chapters.append({'t': title, 'p': paras})
+    if not chapters:
+        chapters = _split_inline_chapters(raw)
+    if not chapters:  # 兜底：整篇作为单章，按空行分段
+        paras = [p.strip() for p in re.split(r'\n\s*\n', raw) if p.strip() and not p.strip().startswith('-')]
+        if paras:
+            chapters = [{'t': '原文', 'p': paras}]
     return meta, chapters, len(raw)
 
 def esc(s):
