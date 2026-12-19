@@ -1,0 +1,225 @@
+# -*- coding: utf-8 -*-
+"""中医百草林 · 结构化数据库查询栏目生成器
+数据源：source-data/*.json（由 E:\\zy\\normalize_data.py 规范化）
+输出：dist/db/*.html + dist/data/*.json，纳入导航与 sitemap
+"""
+import glob, json, os, shutil, re
+
+import build_site as core
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(ROOT, 'source-data')
+OUT = os.path.join(ROOT, 'dist')
+DB_OUT = os.path.join(OUT, 'db')
+DATA_OUT = os.path.join(OUT, 'data')
+
+# 栏目定义：slug -> (标题, 描述, 数据文件名前缀, 搜索字段keys, 卡片主字段, 副字段, 详情字段列表(label,key))
+DBS = [
+    ('fangji', '中医方剂库', '历代方剂配方、出处、功效、用法，收录 4 万余首。',
+     'fangji', ['n', 'f', 's', 'e'], 'n', 's',
+     [('配方', 'f'), ('出处', 's'), ('炮制', 'p'), ('功效', 'e'), ('用法', 'u'), ('注意', 'a')]),
+    ('herbs', '中药数据库', '中药药用、药性、功效、应用、用法用量，收录 560 味。',
+     'herbs', ['n', 'pinyin', 'latin', 'eff', 'prop', 'cat'], 'n', 'cat',
+     [('药用', 'med'), ('药性', 'prop'), ('功效', 'eff'), ('应用', 'app'), ('用法用量', 'use'), ('鉴别用药', 'id'), ('拉丁名', 'latin')]),
+    ('acupoints', '经络穴位库', '经穴、经络穴位、头针、腹针、董氏奇穴，收录 685 个。',
+     'acupoints', ['n', 'mer', 'loc', 'ind', 'cat'], 'n', 'mer',
+     [('所属经脉', 'mer'), ('类别', 'cat'), ('腧穴释义', 'mean'), ('腧穴功用', 'eff'), ('腧穴定位', 'loc'), ('主治病证', 'ind'), ('腧穴操作', 'op')]),
+    ('zidian', '中医词典', '中医名词术语、医家、医著、病证释义，收录 21955 条。',
+     'zidian', ['n', 'd'], 'n', '',
+     [('释义', 'd')]),
+    ('doctors', '历代名医', '近现代名医的朝代、流派、地域、擅长与代表著作。',
+     'doctors', ['姓名', '朝代', '流派', '地域', '擅长', '代表著作'], '姓名', '流派',
+     [('朝代', '朝代'), ('流派', '流派'), ('地域', '地域'), ('擅长', '擅长'), ('代表著作', '代表著作')]),
+    ('fangji-classic', '经典方剂', '按功效分类的经典方剂（祛湿剂、解表剂等），含组成与主治。',
+     'fangji_classic', ['n', 'py', 'cat', 'comp', 'ind'], 'n', 'cat',
+     [('拼音', 'py'), ('分类', 'cat'), ('组成', 'comp'), ('用法', 'use'), ('功用', 'eff'), ('主治', 'ind')]),
+    ('chengyao', '中成药', '常用中成药的功用、成分、规格、用法与禁忌。',
+     'chengyao', ['n', 'e', 'c'], 'n', '',
+     [('功用', 'e'), ('成分', 'c'), ('规格', 'spec'), ('用法', 'u'), ('禁忌', 'taboo')]),
+    ('yaojiu', '药酒方', '传统药酒的功用、组成、用法与制备。',
+     'yaojiu', ['n', 'e', 'c'], 'n', '',
+     [('功用', 'e'), ('组成', 'c'), ('用法', 'u'), ('制备', 'prep'), ('提示', 'tip')]),
+    ('yaoshan', '药膳食疗', '传统药膳的功用、组成、用法与制备。',
+     'yaoshan', ['n', 'e', 'c'], 'n', '',
+     [('功用', 'e'), ('组成', 'c'), ('用法', 'u'), ('制备', 'prep'), ('提示', 'tip')]),
+    ('paojiu', '炮炙酒方', '中药炮炙与药酒古方的功用、组成与制备。',
+     'paojiu', ['n', 'e', 'c'], 'n', '',
+     [('功用', 'e'), ('组成', 'c'), ('用法', 'u'), ('制备', 'prep'), ('提示', 'tip')]),
+]
+
+DB_CSS = """
+.db-hero{text-align:center;padding:2.6rem 0 1.5rem}
+.db-hero h1{font-size:2rem;letter-spacing:.15em;color:var(--ink)}
+.db-hero p{color:var(--soft);margin-top:.8rem;font-size:.95rem}
+.db-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:1rem;margin:1.5rem 0 3rem}
+.db-card{display:block;background:var(--card);border:1px solid var(--rule);border-radius:8px;padding:1.2rem 1.3rem;color:var(--ink);transition:border-color .15s,transform .15s}
+.db-card:hover{border-color:var(--accent);transform:translateY(-3px);text-decoration:none}
+.db-card h3{font-size:1.1rem;color:var(--green);margin-bottom:.4rem}
+.db-card p{font-size:.82rem;color:var(--soft);line-height:1.6}
+.db-card .dbnum{display:inline-block;margin-top:.7rem;font-size:.78rem;color:var(--accent);background:#f7ece9;border-radius:999px;padding:.15rem .7rem}
+/* 查询页 */
+.q-wrap{max-width:60rem;margin:0 auto;padding:2.2rem 1.4rem 4rem}
+.q-wrap h1{font-size:1.9rem;letter-spacing:.1em;color:var(--ink)}
+.q-bar{display:flex;gap:.7rem;flex-wrap:wrap;margin:1.4rem 0 1rem;position:sticky;top:60px;background:var(--bg);padding:.8rem 0;z-index:5}
+.q-bar input{flex:1;min-width:240px;padding:.7rem 1.1rem;border:1px solid var(--rule);border-radius:6px;font:inherit;background:var(--card);color:var(--ink);font-size:1rem}
+.q-bar input:focus{outline:none;border-color:var(--accent)}
+.q-bar select{padding:.7rem;border:1px solid var(--rule);border-radius:6px;background:var(--card);color:var(--ink);font:inherit;max-width:160px}
+.q-count{color:var(--soft);font-size:.88rem;margin:.4rem 0 1rem}
+.q-list{display:flex;flex-direction:column;gap:.7rem}
+.q-item{background:var(--card);border:1px solid var(--rule);border-radius:8px;padding:.9rem 1.1rem}
+.q-item h3{font-size:1.05rem;color:var(--green);cursor:pointer;margin:0}
+.q-item h3::before{content:'▸ ';color:var(--accent)}
+.q-item.open h3::before{content:'▾ '}
+.q-item .q-sub{color:var(--soft);font-size:.82rem;margin-top:.2rem}
+.q-detail{display:none;margin-top:.8rem;padding-top:.8rem;border-top:1px dashed var(--rule);font-size:.92rem;line-height:1.8}
+.q-item.open .q-detail{display:block}
+.q-detail .row{margin:.3rem 0}
+.q-detail .row b{color:var(--accent);font-weight:600;margin-right:.5rem}
+.q-more{text-align:center;margin:1.6rem 0}
+.q-more button{padding:.6rem 1.6rem;background:var(--accent);color:#fff;border:none;border-radius:6px;font:inherit;cursor:pointer}
+.q-more button:hover{opacity:.85}
+.q-loading{text-align:center;color:var(--soft);padding:2rem}
+.q-empty{text-align:center;color:var(--soft);padding:3rem;font-size:1rem}
+@media(max-width:640px){.q-bar{position:static}}
+"""
+
+def esc(s):
+    return core.esc(str(s)) if s is not None else ''
+
+def build_query_page(slug, title, desc, prefix, search_keys, main_key, sub_key, detail_fields, count):
+    """生成单个查询页"""
+    cfg = {
+        'searchKeys': search_keys, 'mainKey': main_key, 'subKey': sub_key,
+        'detailFields': detail_fields, 'count': count, 'prefix': prefix,
+    }
+    body = f"""
+<div class="q-wrap">
+<h1>{esc(title)}</h1>
+<p class="sub">{esc(desc)} 共 <b>{count}</b> 条。支持按名称、内容关键词检索。</p>
+<div class="q-bar">
+<input id="q" type="search" placeholder="输入关键词搜索，如：桂枝 / 活血 / 肺经" autocomplete="off">
+<select id="sort"><option value="0">默认排序</option><option value="1">名称升序</option></select>
+</div>
+<p class="q-count" id="cnt">正在载入数据…</p>
+<div class="q-list" id="list"></div>
+<div class="q-more" id="more" style="display:none"><button id="moreBtn">加载更多</button></div>
+</div>
+<script>
+const CFG = {json.dumps(cfg, ensure_ascii=False)};
+const PAGE = 40;
+let ALL = [], shown = 0, filtered = [];
+const $q=document.getElementById('q'), $list=document.getElementById('list'),
+      $cnt=document.getElementById('cnt'), $more=document.getElementById('more'),
+      $moreBtn=document.getElementById('moreBtn'), $sort=document.getElementById('sort');
+async function loadData(){{
+  // 读取 manifest 列出的全部分片
+  const mf = await fetch('/data/{slug}_manifest.json').then(r=>r.json());
+  const chunks = await Promise.all(mf.map(f=>fetch('/data/'+f).then(r=>r.json())));
+  ALL = [].concat(...chunks);
+  $q.placeholder = '搜索 ' + ALL.length + ' 条记录…';
+  apply();
+}}
+function textOf(o,keys){{return keys.map(k=>o[k]||'').join(' ').toLowerCase();}}
+function render(){{}}
+function makeItem(o){{
+  const div=document.createElement('div'); div.className='q-item';
+  const main=esc(o[CFG.mainKey]||'未命名');
+  const sub=CFG.subKey&&o[CFG.subKey]?esc(o[CFG.subKey]):'';
+  let h='<h3>'+main+'</h3>';
+  if(sub) h+='<div class="q-sub">'+sub+'</div>';
+  let d='';
+  for(const [label,key] of CFG.detailFields){{
+    if(o[key]) d+='<div class="row"><b>'+esc(label)+'：</b>'+esc(o[key])+'</div>';
+  }}
+  if(d) h+='<div class="q-detail">'+d+'</div>';
+  div.innerHTML=h;
+  div.querySelector('h3').onclick=()=>div.classList.toggle('open');
+  return div;
+}}
+function esc(s){{return String(s).replace(/[&<>"]/g,c=>({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}}[c]));}}
+function draw(reset){{
+  if(reset){{$list.innerHTML='';shown=0;}}
+  const end=Math.min(shown+PAGE, filtered.length);
+  const frag=document.createDocumentFragment();
+  for(let i=shown;i<end;i++) frag.appendChild(makeItem(filtered[i]));
+  $list.appendChild(frag);
+  shown=end;
+  $cnt.textContent='找到 '+filtered.length+' 条'+(filtered.length>ALL.length?'':' / 共 '+ALL.length+' 条');
+  $more.style.display=shown<filtered.length?'block':'none';
+  if(filtered.length===0 && reset) $list.innerHTML='<div class="q-empty">没有匹配的记录，换个关键词试试</div>';
+}}
+function apply(){{
+  const kw=$q.value.trim().toLowerCase();
+  filtered = kw ? ALL.filter(o=>textOf(o,CFG.searchKeys).includes(kw)) : ALL.slice();
+  if($sort.value==='1') filtered.sort((a,b)=>String(a[CFG.mainKey]||'').localeCompare(String(b[CFG.mainKey]||''),'zh'));
+  draw(true);
+}}
+$q.oninput=apply;
+$sort.onchange=apply;
+$moreBtn.onclick=()=>draw(false);
+loadData();
+</script>"""
+    ld = {'@context': 'https://schema.org', '@type': 'WebSite', 'name': title,
+          'url': core.SITE_URL + f'/db/{slug}.html', 'description': desc}
+    return core.page(title, desc, body, core.SITE_URL + f'/db/{slug}.html', jsonld=ld)
+
+def build_index(counts):
+    cards = []
+    for slug, title, desc, *_ in DBS:
+        n = counts.get(slug, 0)
+        cards.append(f'<a class="db-card" href="/db/{slug}.html"><h3>{esc(title)}</h3>'
+                     f'<p>{esc(desc)}</p><span class="dbnum">{n:,} 条</span></a>')
+    body = f"""
+<div class="db-hero"><div class="container">
+<h1>中医数据库</h1>
+<p>中药 · 方剂 · 穴位 · 词典 · 名医 —— 结构化中医数据，免费检索</p>
+</div></div>
+<section class="block container">
+<div class="sec-head"><h2>选择数据库</h2></div>
+<div class="db-grid">{''.join(cards)}</div>
+<p class="sub">数据整理自公开的中医典籍与数据库资源，仅供学习研究参考，不能替代专业医疗建议。</p>
+</section>"""
+    ld = {'@context': 'https://schema.org', '@type': 'WebSite', 'name': '中医数据库',
+          'url': core.SITE_URL + '/db/', 'description': '中药、方剂、穴位、词典、名医结构化数据库检索。'}
+    return core.page('中医数据库 · 中药方剂穴位词典检索',
+                     '中医百草林中医数据库：中药、方剂、穴位、中医词典、名医、药膳食疗结构化数据免费检索。',
+                     body, core.SITE_URL + '/db/', jsonld=ld)
+
+def main():
+    print('生成中医数据库栏目...', flush=True)
+    # 供 core.page() 的页脚使用
+    core.BOOK_COUNT = 701
+    os.makedirs(DB_OUT, exist_ok=True)
+    os.makedirs(DATA_OUT, exist_ok=True)
+    # 复制数据 + 生成 manifest
+    counts = {}
+    for slug, title, desc, prefix, *_ in DBS:
+        parts = sorted(glob.glob(os.path.join(SRC, prefix + '*.json')))
+        # 精确匹配前缀（避免 fangji 匹配到 fangji_classic）
+        parts = [p for p in parts if re.match(re.escape(prefix) + r'(_\d+)?\.json$', os.path.basename(p))]
+        names = []
+        total = 0
+        for p in parts:
+            fname = os.path.basename(p)
+            dst = os.path.join(DATA_OUT, fname)
+            if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(p):
+                shutil.copy2(p, dst)
+            names.append(fname)
+            total += len(json.load(open(p, encoding='utf-8')))
+        with open(os.path.join(DATA_OUT, f'{slug}_manifest.json'), 'w', encoding='utf-8') as f:
+            json.dump(names, f, ensure_ascii=False)
+        counts[slug] = total
+        print(f'  {title}: {total} 条, {len(names)} 片', flush=True)
+    # 写补充 CSS（追加到 style.css）
+    with open(os.path.join(OUT, 'style.css'), 'a', encoding='utf-8') as f:
+        f.write('\n' + DB_CSS)
+    # 生成查询页
+    for slug, title, desc, prefix, skeys, mkey, subkey, fields in DBS:
+        with open(os.path.join(DB_OUT, f'{slug}.html'), 'w', encoding='utf-8') as f:
+            f.write(build_query_page(slug, title, desc, prefix, skeys, mkey, subkey, fields, counts[slug]))
+    with open(os.path.join(DB_OUT, 'index.html'), 'w', encoding='utf-8') as f:
+        f.write(build_index(counts))
+    print(f'数据库栏目完成：{len(DBS)} 个数据库 + 首页', flush=True)
+
+if __name__ == '__main__':
+    main()

@@ -366,7 +366,7 @@ HEADER = """<!doctype html>
 <header class="site"><div class="container nav">
 <a class="brand" href="/">中医<em>百草林</em></a>
 <nav class="nav-links">
-<a href="/">首页</a><a href="/books.html">全部书目</a><a href="/guoxue.html">国学经典</a><a href="/about.html">关于</a>
+<a href="/">首页</a><a href="/books.html">全部书目</a><a href="/guoxue.html">国学经典</a><a href="/db/">中医数据库</a><a href="/about.html">关于</a>
 </nav>
 </div></header>
 """
@@ -474,9 +474,18 @@ def main():
 <p class="sub">经史子集，中华典籍之源。读《道德经》悟「道法自然」，诵《论语》知仁义礼乐，与中医古籍互为表里。</p>
 <div class="gx-list">{''.join(feat_items)}</div>
 </section>"""
-    body = hero + ''.join(sections) + gx_section
+    db_entries = [('fangji', '中医方剂库'), ('herbs', '中药数据库'), ('acupoints', '经络穴位库'),
+                  ('zidian', '中医词典'), ('doctors', '历代名医'), ('fangji-classic', '经典方剂')]
+    db_cards = ''.join(f'<a class="gx-item read" href="/db/{s}.html">{n}</a>' for s, n in db_entries)
+    db_section = f"""
+<section class="block container">
+<div class="sec-head"><h2>中医数据库</h2><a href="/db/">进入数据库 »</a></div>
+<p class="sub">方剂、中药、穴位、词典、名医——结构化数据，可按名称与内容关键词检索。</p>
+<div class="gx-list">{db_cards}</div>
+</section>"""
+    body = hero + ''.join(sections) + gx_section + db_section
     with open(os.path.join(OUT, 'index.html'), 'w', encoding='utf-8') as f:
-        f.write(page(SITE, f'{SITE}：收录 {BOOK_COUNT} 部中医古籍约 1.75 亿字，另设国学经典栏目（含《道德经》全文），本草、方剂、医经、针灸、医案分类在线阅读。', body, SITE_URL + '/', jsonld=site_ld))
+        f.write(page(SITE, f'{SITE}：收录 {BOOK_COUNT} 部中医古籍约 1.75 亿字，另设国学经典栏目（含《道德经》全文）与中医方剂、中药、穴位、词典数据库，本草、方剂、医经、针灸、医案分类在线阅读。', body, SITE_URL + '/', jsonld=site_ld))
 
     # ---- 全部书目页（含搜索） ----
     rows = '\n'.join(
@@ -699,7 +708,10 @@ q.oninput=apply;apply();
 
     # ---- sitemap / robots ----
     urls = [SITE_URL + '/', SITE_URL + '/books.html', SITE_URL + '/guoxue.html',
-            SITE_URL + '/guoxue/daodejing.html', SITE_URL + '/about.html']
+            SITE_URL + '/guoxue/daodejing.html', SITE_URL + '/db/', SITE_URL + '/about.html']
+    urls += [f'{SITE_URL}/db/{s}.html' for s in (
+        'fangji', 'herbs', 'acupoints', 'zidian', 'doctors', 'fangji-classic',
+        'chengyao', 'yaojiu', 'yaoshan', 'paojiu')]
     urls += [f'{SITE_URL}/category/{s}.html' for s, _, _ in CATEGORIES if by_cat[s]]
     urls += [f'{SITE_URL}/book/{b["num"]}.html' for b in books]
     urls += [f'{SITE_URL}/guoxue/{b["id"]}.html' for b in GX_BOOKS if b['chapters'] and b['pure'] != '老子']
