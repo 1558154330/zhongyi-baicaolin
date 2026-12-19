@@ -47,6 +47,17 @@ DBS = [
      [('功用', 'e'), ('组成', 'c'), ('用法', 'u'), ('制备', 'prep'), ('提示', 'tip')]),
 ]
 
+GUJI_CSS = """
+.g-full{display:none;white-space:pre-wrap;line-height:1.9;font-size:.95rem;color:var(--ink);margin-top:.7rem;padding:.8rem 1rem;background:#fbf7f2;border-left:3px solid var(--accent);border-radius:0 6px 6px 0;max-height:32rem;overflow-y:auto}
+.g-item.open .g-full{display:block}
+.g-label{display:inline-block;font-size:.72rem;color:var(--accent);background:#f7ece9;border-radius:999px;padding:.1rem .55rem;margin-right:.5rem}
+.g-filter{display:flex;align-items:center;gap:.4rem;font-size:.85rem;color:var(--soft)}
+.g-filter input{accent-color:var(--accent)}
+.g-book{color:var(--green);font-weight:600}
+.g-progress{color:var(--accent);font-size:.85rem}
+.g-context em{color:var(--accent);font-style:normal;font-weight:700}
+"""
+
 DB_CSS = """
 .db-hero{text-align:center;padding:2.6rem 0 1.5rem}
 .db-hero h1{font-size:2rem;letter-spacing:.15em;color:var(--ink)}
@@ -163,12 +174,126 @@ loadData();
           'url': core.SITE_URL + f'/db/{slug}.html', 'description': desc}
     return core.page(title, desc, body, core.SITE_URL + f'/db/{slug}.html', jsonld=ld)
 
-def build_index(counts):
+def build_guji_page(mf):
+    """古籍细条目全文检索页：轻量索引即时搜 + 全文分片按需加载"""
+    n = mf['count']
+    books = mf['books']
+    book_opts = ''.join(f'<option value="{esc(b)}">{esc(b)}</option>' for b in books)
+    body = f"""
+<div class="q-wrap">
+<h1>古籍全文检索</h1>
+<p class="sub">从上古医籍中拆出的 <b>{n:,}</b> 条细条目（含书名 · 卷篇 · 正文），可按书名、篇名、摘要即时检索；勾选「全文检索」后可搜正文任意字句，点开条目即读原文。</p>
+<div class="q-bar">
+<input id="q" type="search" placeholder="输入关键词，如：桂枝汤 / 阴阳 / 黄帝 / 脉证" autocomplete="off">
+<select id="book"><option value="">全部书名（{len(books)}部）</option>{book_opts}</select>
+<label class="g-filter"><input type="checkbox" id="fullsearch"> 全文检索</label>
+</div>
+<p class="q-count" id="cnt">正在载入索引…</p>
+<div class="q-list" id="list"></div>
+<div class="q-more" id="more" style="display:none"><button id="moreBtn">加载更多</button></div>
+</div>
+<script>
+const MF = {json.dumps({'count': n, 'shards': mf['shards'], 'indexParts': mf.get('indexParts', ['guji_index.json'])}, ensure_ascii=False)};
+const PAGE = 40;
+let INDEX = [], shown = 0, filtered = [], fullMode = false;
+const cache = {{}};
+const $q=document.getElementById('q'), $book=document.getElementById('book'),
+      $full=document.getElementById('fullsearch'), $list=document.getElementById('list'),
+      $cnt=document.getElementById('cnt'), $more=document.getElementById('more'),
+      $moreBtn=document.getElementById('moreBtn');
+function esc(s){{return String(s==null?'':s).replace(/[&<>"]/g,c=>({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}}[c]));}}
+async function loadIndex(){{
+  const parts = await Promise.all(MF.indexParts.map(f=>fetch('/data/'+f).then(r=>r.json())));
+  INDEX = [].concat(...parts);
+  $q.placeholder = '搜索 ' + INDEX.length.toLocaleString() + ' 条古籍条目…';
+  $cnt.textContent = '索引已就绪，输入关键词开始检索（共 ' + INDEX.length.toLocaleString() + ' 条）';
+}}
+function findShard(id){{
+  let lo=0, hi=MF.shards.length-1;
+  while(lo<=hi){{const m=(lo+hi)>>1, s=MF.shards[m];
+    if(id<s[0]) hi=m-1; else if(id>s[1]) lo=m+1; else return s[2];}}
+  return null;
+}}
+async function getFull(id){{
+  const name=findShard(id); if(!name) return '';
+  if(!cache[name]) cache[name]=await fetch('/data/'+name).then(r=>r.json());
+  return cache[name][String(id)]||'';
+}}
+function makeItem(row){{
+  const id=row[0], book=row[1], title=row[2], sum=row[3];
+  const div=document.createElement('div'); div.className='q-item g-item'; div.dataset.id=id;
+  let h='<h3>'+(title?esc(title):esc(book))+'</h3>';
+  h+='<div class="q-sub"><span class="g-book">'+esc(book)+'</span> · '+esc(sum)+'…</div>';
+  h+='<div class="g-full"></div>';
+  div.innerHTML=h;
+  div.querySelector('h3').onclick=async()=>{{
+    div.classList.toggle('open');
+    const d=div.querySelector('.g-full');
+    if(div.classList.contains('open') && !d.dataset.loaded){{
+      d.textContent='正在载入原文…';
+      d.dataset.loaded='1';
+      d.textContent=await getFull(id);
+    }}
+  }};
+  return div;
+}}
+function draw(reset){{
+  if(reset){{$list.innerHTML='';shown=0;}}
+  const end=Math.min(shown+PAGE, filtered.length);
+  const frag=document.createDocumentFragment();
+  for(let i=shown;i<end;i++) frag.appendChild(makeItem(filtered[i]));
+  $list.appendChild(frag); shown=end;
+  $cnt.textContent='找到 '+filtered.length.toLocaleString()+' 条'+(fullMode?'（全文）':'');
+  $more.style.display=shown<filtered.length?'block':'none';
+  if(filtered.length===0 && reset) $list.innerHTML='<div class="q-empty">没有匹配的条目，换个关键词试试</div>';
+}}
+function apply(){{
+  const kw=$q.value.trim(); const book=$book.value;
+  let pool = book ? INDEX.filter(r=>r[1]===book) : INDEX;
+  if(!kw){{ filtered=pool; draw(true); return; }}
+  const k=kw.toLowerCase();
+  if(!fullMode){{
+    filtered=pool.filter(r=>(r[1]+' '+r[2]+' '+r[3]).toLowerCase().includes(k));
+    draw(true); return;
+  }}
+  // 全文检索：需要所有分片
+  filtered=[]; let done=0;
+  $cnt.innerHTML='<span class="g-progress">正在全文检索，已扫描 '+done+'/'+MF.shards.length+' 片…</span>';
+  (async()=>{{
+    for(const s of MF.shards){{
+      if(!cache[s[2]]) cache[s[2]]=await fetch('/data/'+s[2]).then(r=>r.json());
+      done++;
+    }}
+    for(const r of pool){{
+      const c=cache[findShard(r[0])]?.[String(r[0])]||'';
+      if((r[1]+' '+r[2]+' '+c).toLowerCase().includes(k)) filtered.push(r);
+    }}
+    draw(true);
+  }})();
+}}
+let timer=null;
+$q.oninput=()=>{{clearTimeout(timer);timer=setTimeout(apply,220);}};
+$book.onchange=apply;
+$full.onchange=()=>{{fullMode=$full.checked;apply();}};
+$moreBtn.onclick=()=>draw(false);
+loadIndex();
+</script>"""
+    ld = {'@context': 'https://schema.org', '@type': 'WebSite', 'name': '古籍全文检索',
+          'url': core.SITE_URL + '/db/guji.html', 'description': f'中医古籍细条目全文检索，收录 {n:,} 条。'}
+    return core.page('古籍全文检索 · ' + f'{n:,} 条细条目',
+                     f'中医百草林古籍全文检索库，收录 {n:,} 条古籍细条目，可按书名、篇名、正文关键词检索。',
+                     body, core.SITE_URL + '/db/guji.html', jsonld=ld)
+
+def build_index(counts, guji_count=0):
     cards = []
     for slug, title, desc, *_ in DBS:
         n = counts.get(slug, 0)
         cards.append(f'<a class="db-card" href="/db/{slug}.html"><h3>{esc(title)}</h3>'
                      f'<p>{esc(desc)}</p><span class="dbnum">{n:,} 条</span></a>')
+    if guji_count:
+        cards.append(f'<a class="db-card" href="/db/guji.html"><h3>古籍全文检索</h3>'
+                     f'<p>从上古医籍拆出的细条目，含书名、卷篇与正文，支持全文关键词检索。</p>'
+                     f'<span class="dbnum">{guji_count:,} 条</span></a>')
     body = f"""
 <div class="db-hero"><div class="container">
 <h1>中医数据库</h1>
@@ -210,16 +335,32 @@ def main():
             json.dump(names, f, ensure_ascii=False)
         counts[slug] = total
         print(f'  {title}: {total} 条, {len(names)} 片', flush=True)
+    # 复制古籍细条目数据（索引 + 全文分片 + manifest）
+    guji_count = 0
+    mf_src = os.path.join(SRC, 'guji_manifest.json')
+    if os.path.exists(mf_src):
+        mf = json.load(open(mf_src, encoding='utf-8'))
+        guji_count = mf['count']
+        gfiles = mf.get('indexParts', ['guji_index.json']) + ['guji_manifest.json'] + [s[2] for s in mf['shards']]
+        for gf in gfiles:
+            sp = os.path.join(SRC, gf)
+            dp = os.path.join(DATA_OUT, gf)
+            if os.path.exists(sp) and (not os.path.exists(dp) or os.path.getsize(dp) != os.path.getsize(sp)):
+                shutil.copy2(sp, dp)
+        print(f'  古籍全文检索: {guji_count} 条, {len(mf["shards"])} 片', flush=True)
     # 写补充 CSS（追加到 style.css）
     with open(os.path.join(OUT, 'style.css'), 'a', encoding='utf-8') as f:
-        f.write('\n' + DB_CSS)
+        f.write('\n' + DB_CSS + '\n' + GUJI_CSS)
     # 生成查询页
     for slug, title, desc, prefix, skeys, mkey, subkey, fields in DBS:
         with open(os.path.join(DB_OUT, f'{slug}.html'), 'w', encoding='utf-8') as f:
             f.write(build_query_page(slug, title, desc, prefix, skeys, mkey, subkey, fields, counts[slug]))
+    if guji_count:
+        with open(os.path.join(DB_OUT, 'guji.html'), 'w', encoding='utf-8') as f:
+            f.write(build_guji_page(mf))
     with open(os.path.join(DB_OUT, 'index.html'), 'w', encoding='utf-8') as f:
-        f.write(build_index(counts))
-    print(f'数据库栏目完成：{len(DBS)} 个数据库 + 首页', flush=True)
+        f.write(build_index(counts, guji_count))
+    print(f'数据库栏目完成：{len(DBS)} 个数据库 + 古籍检索 + 首页', flush=True)
 
 if __name__ == '__main__':
     main()

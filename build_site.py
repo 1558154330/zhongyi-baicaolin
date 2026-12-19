@@ -474,8 +474,8 @@ def main():
 <p class="sub">经史子集，中华典籍之源。读《道德经》悟「道法自然」，诵《论语》知仁义礼乐，与中医古籍互为表里。</p>
 <div class="gx-list">{''.join(feat_items)}</div>
 </section>"""
-    db_entries = [('fangji', '中医方剂库'), ('herbs', '中药数据库'), ('acupoints', '经络穴位库'),
-                  ('zidian', '中医词典'), ('doctors', '历代名医'), ('fangji-classic', '经典方剂')]
+    db_entries = [('guji', '古籍全文检索'), ('fangji', '中医方剂库'), ('herbs', '中药数据库'),
+                  ('acupoints', '经络穴位库'), ('zidian', '中医词典'), ('doctors', '历代名医')]
     db_cards = ''.join(f'<a class="gx-item read" href="/db/{s}.html">{n}</a>' for s, n in db_entries)
     db_section = f"""
 <section class="block container">
@@ -711,7 +711,7 @@ q.oninput=apply;apply();
             SITE_URL + '/guoxue/daodejing.html', SITE_URL + '/db/', SITE_URL + '/about.html']
     urls += [f'{SITE_URL}/db/{s}.html' for s in (
         'fangji', 'herbs', 'acupoints', 'zidian', 'doctors', 'fangji-classic',
-        'chengyao', 'yaojiu', 'yaoshan', 'paojiu')]
+        'chengyao', 'yaojiu', 'yaoshan', 'paojiu', 'guji')]
     urls += [f'{SITE_URL}/category/{s}.html' for s, _, _ in CATEGORIES if by_cat[s]]
     urls += [f'{SITE_URL}/book/{b["num"]}.html' for b in books]
     urls += [f'{SITE_URL}/guoxue/{b["id"]}.html' for b in GX_BOOKS if b['chapters'] and b['pure'] != '老子']
