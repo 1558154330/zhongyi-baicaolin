@@ -51,6 +51,7 @@ GUJI_CSS = """
 .g-full{display:none;white-space:pre-wrap;line-height:1.9;font-size:.95rem;color:var(--ink);margin-top:.7rem;padding:.8rem 1rem;background:#fbf7f2;border-left:3px solid var(--accent);border-radius:0 6px 6px 0;max-height:32rem;overflow-y:auto}
 .g-item.open .g-full{display:block}
 .g-label{display:inline-block;font-size:.72rem;color:var(--accent);background:#f7ece9;border-radius:999px;padding:.1rem .55rem;margin-right:.5rem}
+.g-dyn{display:inline-block;font-size:.72rem;color:#fff;background:var(--green);border-radius:999px;padding:.1rem .55rem;margin-right:.5rem}
 .g-filter{display:flex;align-items:center;gap:.4rem;font-size:.85rem;color:var(--soft)}
 .g-filter input{accent-color:var(--accent)}
 .g-book{color:var(--green);font-weight:600}
@@ -178,13 +179,16 @@ def build_guji_page(mf):
     """古籍细条目全文检索页：轻量索引即时搜 + 全文分片按需加载"""
     n = mf['count']
     books = mf['books']
+    dynasties = mf.get('dynasties', [])
     book_opts = ''.join(f'<option value="{esc(b)}">{esc(b)}</option>' for b in books)
+    dyn_opts = ''.join(f'<option value="{esc(d)}">{esc(d)}</option>' for d in dynasties)
     body = f"""
 <div class="q-wrap">
 <h1>古籍全文检索</h1>
-<p class="sub">从上古医籍中拆出的 <b>{n:,}</b> 条细条目（含书名 · 卷篇 · 正文），可按书名、篇名、摘要即时检索；勾选「全文检索」后可搜正文任意字句，点开条目即读原文。</p>
+<p class="sub">从上古医籍中拆出的 <b>{n:,}</b> 条细条目（含书名 · 朝代 · 卷篇 · 正文），可按朝代、书名、篇名、摘要即时检索；勾选「全文检索」后可搜正文任意字句，点开条目即读原文。</p>
 <div class="q-bar">
 <input id="q" type="search" placeholder="输入关键词，如：桂枝汤 / 阴阳 / 黄帝 / 脉证" autocomplete="off">
+<select id="dyn"><option value="">全部朝代</option>{dyn_opts}</select>
 <select id="book"><option value="">全部书名（{len(books)}部）</option>{book_opts}</select>
 <label class="g-filter"><input type="checkbox" id="fullsearch"> 全文检索</label>
 </div>
@@ -197,7 +201,7 @@ const MF = {json.dumps({'count': n, 'shards': mf['shards'], 'indexParts': mf.get
 const PAGE = 40;
 let INDEX = [], shown = 0, filtered = [], fullMode = false;
 const cache = {{}};
-const $q=document.getElementById('q'), $book=document.getElementById('book'),
+const $q=document.getElementById('q'), $dyn=document.getElementById('dyn'), $book=document.getElementById('book'),
       $full=document.getElementById('fullsearch'), $list=document.getElementById('list'),
       $cnt=document.getElementById('cnt'), $more=document.getElementById('more'),
       $moreBtn=document.getElementById('moreBtn');
@@ -220,10 +224,10 @@ async function getFull(id){{
   return cache[name][String(id)]||'';
 }}
 function makeItem(row){{
-  const id=row[0], book=row[1], title=row[2], sum=row[3];
+  const id=row[0], book=row[1], title=row[2], sum=row[3], dyn=row[4]||'';
   const div=document.createElement('div'); div.className='q-item g-item'; div.dataset.id=id;
   let h='<h3>'+(title?esc(title):esc(book))+'</h3>';
-  h+='<div class="q-sub"><span class="g-book">'+esc(book)+'</span> · '+esc(sum)+'…</div>';
+  h+='<div class="q-sub">'+(dyn?'<span class="g-dyn">'+esc(dyn)+'</span>':'')+'<span class="g-book">'+esc(book)+'</span> · '+esc(sum)+'…</div>';
   h+='<div class="g-full"></div>';
   div.innerHTML=h;
   div.querySelector('h3').onclick=async()=>{{
@@ -248,12 +252,14 @@ function draw(reset){{
   if(filtered.length===0 && reset) $list.innerHTML='<div class="q-empty">没有匹配的条目，换个关键词试试</div>';
 }}
 function apply(){{
-  const kw=$q.value.trim(); const book=$book.value;
-  let pool = book ? INDEX.filter(r=>r[1]===book) : INDEX;
+  const kw=$q.value.trim(); const book=$book.value; const dyn=$dyn.value;
+  let pool = INDEX;
+  if(dyn) pool = pool.filter(r=>r[4]===dyn);
+  if(book) pool = pool.filter(r=>r[1]===book);
   if(!kw){{ filtered=pool; draw(true); return; }}
   const k=kw.toLowerCase();
   if(!fullMode){{
-    filtered=pool.filter(r=>(r[1]+' '+r[2]+' '+r[3]).toLowerCase().includes(k));
+    filtered=pool.filter(r=>(r[1]+' '+r[2]+' '+r[3]+' '+(r[4]||'')).toLowerCase().includes(k));
     draw(true); return;
   }}
   // 全文检索：需要所有分片
@@ -273,6 +279,7 @@ function apply(){{
 }}
 let timer=null;
 $q.oninput=()=>{{clearTimeout(timer);timer=setTimeout(apply,220);}};
+$dyn.onchange=apply;
 $book.onchange=apply;
 $full.onchange=()=>{{fullMode=$full.checked;apply();}};
 $moreBtn.onclick=()=>draw(false);
