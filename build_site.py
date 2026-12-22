@@ -345,6 +345,20 @@ a.gx-item:hover{border-color:var(--accent);color:var(--accent);text-decoration:n
 .ddj-toc a:hover{color:var(--accent)}
 .ddj-chap h2{font-size:1.2rem;color:var(--green);margin:2.2rem 0 1rem;border-left:4px solid var(--accent);padding-left:.7rem}
 .ddj-chap p{text-indent:2em;margin:.6rem 0;font-size:1.02rem}
+/* 首页：古籍全文检索入口 */
+.hero-cta{display:inline-flex;align-items:center;gap:.55rem;margin-top:1.7rem;padding:.8rem 2rem;background:var(--accent);color:#fff;border-radius:999px;font-size:1.05rem;font-weight:700;letter-spacing:.08em;box-shadow:0 6px 18px rgba(158,43,37,.25);transition:transform .15s,box-shadow .15s}
+.hero-cta:hover{transform:translateY(-2px);box-shadow:0 10px 24px rgba(158,43,37,.35);text-decoration:none;color:#fff}
+.hero-cta .srch{font-size:1.2rem}
+.guji-banner{display:flex;align-items:center;justify-content:space-between;gap:1.8rem;flex-wrap:wrap;background:linear-gradient(120deg,#2f4f4f,#233c3c);color:#fff;border-radius:12px;padding:1.8rem 2rem;margin-top:.4rem}
+.guji-banner .gb-txt{flex:1;min-width:260px}
+.guji-banner h2{font-size:1.6rem;letter-spacing:.1em;margin-bottom:.5rem}
+.guji-banner .gb-desc{color:#cfe0dc;font-size:.95rem;line-height:1.8}
+.guji-banner .gb-desc b{color:#f5d98b;font-size:1.05rem}
+.guji-banner .gb-btn{flex-shrink:0;display:inline-flex;align-items:center;gap:.4rem;background:#f5d98b;color:#2f4f4f;font-weight:700;font-size:1.02rem;padding:.75rem 1.8rem;border-radius:999px;transition:transform .15s,background .15s}
+.guji-banner .gb-btn:hover{transform:translateY(-2px);background:#ffe9a8;color:#2f4f4f;text-decoration:none}
+.guji-banner .gb-feats{display:flex;gap:1.4rem;flex-wrap:wrap;margin-top:.8rem;font-size:.85rem;color:#a9c4bf}
+.guji-banner .gb-feats span::before{content:'✓ ';color:#f5d98b}
+@media(max-width:640px){.guji-banner{padding:1.4rem}.guji-banner h2{font-size:1.3rem}.hero-cta{font-size:.95rem;padding:.7rem 1.5rem}}
 """
 
 HEADER = """<!doctype html>
@@ -442,6 +456,7 @@ def main():
 <div><b>8</b><span>大分类</span></div>
 <div><b>免费</b><span>在线阅读</span></div>
 </div>
+<a class="hero-cta" href="/db/guji.html"><span class="srch">🔍</span> 进入古籍全文检索</a>
 </div></div>"""
     sections = []
     for slug, name, _ in CATEGORIES:
@@ -474,16 +489,42 @@ def main():
 <p class="sub">经史子集，中华典籍之源。读《道德经》悟「道法自然」，诵《论语》知仁义礼乐，与中医古籍互为表里。</p>
 <div class="gx-list">{''.join(feat_items)}</div>
 </section>"""
+    # 古籍全文检索统计（动态读取 manifest，失败时回退默认值）
+    guji_count, guji_books, guji_dyn = 111150, 0, 0
+    try:
+        _proj = os.path.dirname(os.path.abspath(__file__))
+        _mf = os.path.join(_proj, 'source-data', 'guji_manifest.json')
+        if not os.path.exists(_mf):
+            _mf = os.path.join(OUT, 'data', 'guji_manifest.json')
+        with open(_mf, encoding='utf-8') as _f:
+            _m = json.load(_f)
+        guji_count = _m.get('count', guji_count)
+        guji_books = len(_m.get('books', []))
+        guji_dyn = len(_m.get('dynasties', []))
+    except Exception as _e:
+        print(f'  古籍统计读取失败，使用默认值：{_e}')
+    guji_count_str = f'{guji_count/10000:.1f}万' if guji_count >= 10000 else str(guji_count)
+    guji_banner = f"""
+<section class="block container">
+<div class="guji-banner">
+<div class="gb-txt">
+<h2>古籍全文检索</h2>
+<div class="gb-desc">覆盖 <b>{guji_books or '700+'}</b> 部中医古籍、<b>{guji_count_str}</b> 条原文细目，按朝代分组，可按书名、朝代与正文关键词逐条检索。</div>
+<div class="gb-feats"><span>{guji_dyn or 10} 个朝代分组</span><span>正文全文检索</span><span>原文出处可溯</span></div>
+</div>
+<a class="gb-btn" href="/db/guji.html">立即检索 →</a>
+</div>
+</section>"""
     db_entries = [('guji', '古籍全文检索'), ('fangji', '中医方剂库'), ('herbs', '中药数据库'),
                   ('acupoints', '经络穴位库'), ('zidian', '中医词典'), ('doctors', '历代名医')]
     db_cards = ''.join(f'<a class="gx-item read" href="/db/{s}.html">{n}</a>' for s, n in db_entries)
     db_section = f"""
 <section class="block container">
 <div class="sec-head"><h2>中医数据库</h2><a href="/db/">进入数据库 »</a></div>
-<p class="sub">方剂、中药、穴位、词典、名医——结构化数据，可按名称与内容关键词检索。</p>
+<p class="sub">古籍全文、方剂、中药、穴位、词典、名医——结构化数据，可按名称与内容关键词检索。</p>
 <div class="gx-list">{db_cards}</div>
 </section>"""
-    body = hero + ''.join(sections) + gx_section + db_section
+    body = hero + guji_banner + ''.join(sections) + gx_section + db_section
     with open(os.path.join(OUT, 'index.html'), 'w', encoding='utf-8') as f:
         f.write(page(SITE, f'{SITE}：收录 {BOOK_COUNT} 部中医古籍约 1.75 亿字，另设国学经典栏目（含《道德经》全文）与中医方剂、中药、穴位、词典数据库，本草、方剂、医经、针灸、医案分类在线阅读。', body, SITE_URL + '/', jsonld=site_ld))
 
