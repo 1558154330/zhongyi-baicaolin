@@ -50,8 +50,17 @@ DBS = [
 GUJI_CSS = """
 .g-full{display:none;white-space:pre-wrap;line-height:1.9;font-size:.95rem;color:var(--ink);margin-top:.7rem;padding:.8rem 1rem;background:#fbf7f2;border-left:3px solid var(--accent);border-radius:0 6px 6px 0;max-height:32rem;overflow-y:auto}
 .g-item.open .g-full{display:block}
-.g-label{display:inline-block;font-size:.72rem;color:var(--accent);background:#f7ece9;border-radius:999px;padding:.1rem .55rem;margin-right:.5rem}
-.g-dyn{display:inline-block;font-size:.72rem;color:#fff;background:var(--green);border-radius:999px;padding:.1rem .55rem;margin-right:.5rem}
+.g-tabs{display:flex;flex-wrap:wrap;gap:.45rem;margin:1.1rem 0 .3rem}
+.g-tab{padding:.4rem .9rem;border:1px solid var(--rule);border-radius:999px;background:var(--card);color:var(--soft);font:inherit;font-size:.85rem;cursor:pointer;transition:all .15s}
+.g-tab:hover{border-color:var(--accent);color:var(--accent)}
+.g-tab.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.g-group{margin:1.7rem 0 2.2rem}
+.g-group-head{display:flex;align-items:baseline;gap:.7rem;border-bottom:2px solid var(--green);padding-bottom:.45rem;margin-bottom:.9rem}
+.g-group-head h2{font-size:1.2rem;color:var(--green);margin:0}
+.g-group-num{font-size:.85rem;color:var(--soft)}
+.g-group-list{display:flex;flex-direction:column;gap:.7rem}
+.g-group-more{display:block;margin:.9rem auto 0;padding:.5rem 1.5rem;background:var(--card);border:1px solid var(--accent);border-radius:6px;color:var(--accent);font:inherit;font-size:.85rem;cursor:pointer}
+.g-group-more:hover{background:var(--accent);color:#fff}
 .g-filter{display:flex;align-items:center;gap:.4rem;font-size:.85rem;color:var(--soft)}
 .g-filter input{accent-color:var(--accent)}
 .g-book{color:var(--green);font-weight:600}
@@ -176,41 +185,41 @@ loadData();
     return core.page(title, desc, body, core.SITE_URL + f'/db/{slug}.html', jsonld=ld)
 
 def build_guji_page(mf):
-    """古籍细条目全文检索页：轻量索引即时搜 + 全文分片按需加载"""
+    """古籍细条目全文检索页：朝代按钮切换 + 按朝代分组显示 + 全文分片按需加载"""
     n = mf['count']
     books = mf['books']
     dynasties = mf.get('dynasties', [])
     book_opts = ''.join(f'<option value="{esc(b)}">{esc(b)}</option>' for b in books)
-    dyn_opts = ''.join(f'<option value="{esc(d)}">{esc(d)}</option>' for d in dynasties)
+    dyn_btns = '<button class="g-tab active" data-dyn="">全部朝代</button>' + ''.join(
+        f'<button class="g-tab" data-dyn="{esc(d)}">{esc(d)}</button>' for d in dynasties)
     body = f"""
 <div class="q-wrap">
 <h1>古籍全文检索</h1>
-<p class="sub">从上古医籍中拆出的 <b>{n:,}</b> 条细条目（含书名 · 朝代 · 卷篇 · 正文），可按朝代、书名、篇名、摘要即时检索；勾选「全文检索」后可搜正文任意字句，点开条目即读原文。</p>
+<p class="sub">从上古医籍中拆出的 <b>{n:,}</b> 条细条目（含书名 · 朝代 · 卷篇 · 正文），可按朝代切换、书名、篇名、摘要即时检索；勾选「全文检索」后可搜正文任意字句，点开条目即读原文。</p>
+<div class="g-tabs" id="dynTabs">{dyn_btns}</div>
 <div class="q-bar">
 <input id="q" type="search" placeholder="输入关键词，如：桂枝汤 / 阴阳 / 黄帝 / 脉证" autocomplete="off">
-<select id="dyn"><option value="">全部朝代</option>{dyn_opts}</select>
 <select id="book"><option value="">全部书名（{len(books)}部）</option>{book_opts}</select>
 <label class="g-filter"><input type="checkbox" id="fullsearch"> 全文检索</label>
 </div>
 <p class="q-count" id="cnt">正在载入索引…</p>
 <div class="q-list" id="list"></div>
-<div class="q-more" id="more" style="display:none"><button id="moreBtn">加载更多</button></div>
 </div>
 <script>
-const MF = {json.dumps({'count': n, 'shards': mf['shards'], 'indexParts': mf.get('indexParts', ['guji_index.json'])}, ensure_ascii=False)};
-const PAGE = 40;
-let INDEX = [], shown = 0, filtered = [], fullMode = false;
+const MF = {json.dumps({'count': n, 'shards': mf['shards'], 'indexParts': mf.get('indexParts', ['guji_index.json']), 'dynasties': dynasties}, ensure_ascii=False)};
+const GRP_PAGE = 15;
+let INDEX = [], filtered = [], fullMode = false, activeDyn = '';
+let groupShown = {{}}, groupCache = {{}};
 const cache = {{}};
-const $q=document.getElementById('q'), $dyn=document.getElementById('dyn'), $book=document.getElementById('book'),
+const $q=document.getElementById('q'), $book=document.getElementById('book'),
       $full=document.getElementById('fullsearch'), $list=document.getElementById('list'),
-      $cnt=document.getElementById('cnt'), $more=document.getElementById('more'),
-      $moreBtn=document.getElementById('moreBtn');
+      $cnt=document.getElementById('cnt'), $tabs=document.getElementById('dynTabs');
 function esc(s){{return String(s==null?'':s).replace(/[&<>"]/g,c=>({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}}[c]));}}
 async function loadIndex(){{
   const parts = await Promise.all(MF.indexParts.map(f=>fetch('/data/'+f).then(r=>r.json())));
   INDEX = [].concat(...parts);
   $q.placeholder = '搜索 ' + INDEX.length.toLocaleString() + ' 条古籍条目…';
-  $cnt.textContent = '索引已就绪，输入关键词开始检索（共 ' + INDEX.length.toLocaleString() + ' 条）';
+  apply();
 }}
 function findShard(id){{
   let lo=0, hi=MF.shards.length-1;
@@ -224,10 +233,10 @@ async function getFull(id){{
   return cache[name][String(id)]||'';
 }}
 function makeItem(row){{
-  const id=row[0], book=row[1], title=row[2], sum=row[3], dyn=row[4]||'';
+  const id=row[0], book=row[1], title=row[2], sum=row[3];
   const div=document.createElement('div'); div.className='q-item g-item'; div.dataset.id=id;
   let h='<h3>'+(title?esc(title):esc(book))+'</h3>';
-  h+='<div class="q-sub">'+(dyn?'<span class="g-dyn">'+esc(dyn)+'</span>':'')+'<span class="g-book">'+esc(book)+'</span> · '+esc(sum)+'…</div>';
+  h+='<div class="q-sub"><span class="g-book">'+esc(book)+'</span> · '+esc(sum)+'…</div>';
   h+='<div class="g-full"></div>';
   div.innerHTML=h;
   div.querySelector('h3').onclick=async()=>{{
@@ -241,26 +250,54 @@ function makeItem(row){{
   }};
   return div;
 }}
-function draw(reset){{
-  if(reset){{$list.innerHTML='';shown=0;}}
-  const end=Math.min(shown+PAGE, filtered.length);
+function regroup(){{
+  groupCache = {{}}; groupShown = {{}};
+  for(const r of filtered){{
+    const d = r[4]||'年代不详';
+    (groupCache[d] = groupCache[d]||[]).push(r);
+  }}
+}}
+function draw(){{
+  $list.innerHTML='';
+  const order = MF.dynasties.filter(d=>groupCache[d] && groupCache[d].length);
+  if(!order.length){{ $list.innerHTML='<div class="q-empty">没有匹配的条目，换个关键词试试</div>'; return; }}
   const frag=document.createDocumentFragment();
-  for(let i=shown;i<end;i++) frag.appendChild(makeItem(filtered[i]));
-  $list.appendChild(frag); shown=end;
-  $cnt.textContent='找到 '+filtered.length.toLocaleString()+' 条'+(fullMode?'（全文）':'');
-  $more.style.display=shown<filtered.length?'block':'none';
-  if(filtered.length===0 && reset) $list.innerHTML='<div class="q-empty">没有匹配的条目，换个关键词试试</div>';
+  for(const d of order){{
+    const rows=groupCache[d];
+    const grp=document.createElement('div'); grp.className='g-group';
+    const head=document.createElement('div'); head.className='g-group-head';
+    head.innerHTML='<h2>'+esc(d)+'</h2><span class="g-group-num">'+rows.length.toLocaleString()+' 条</span>';
+    grp.appendChild(head);
+    const list=document.createElement('div'); list.className='g-group-list';
+    const shown=groupShown[d]||GRP_PAGE;
+    for(let i=0;i<Math.min(shown,rows.length);i++) list.appendChild(makeItem(rows[i]));
+    grp.appendChild(list);
+    if(shown<rows.length){{
+      const btn=document.createElement('button'); btn.className='g-group-more';
+      btn.textContent='展开更多（已显示 '+Math.min(shown,rows.length)+' / '+rows.length.toLocaleString()+'）';
+      btn.onclick=()=>{{
+        const next=Math.min(shown+GRP_PAGE,rows.length);
+        for(let i=shown;i<next;i++) list.appendChild(makeItem(rows[i]));
+        groupShown[d]=next;
+        if(next>=rows.length) btn.remove();
+        else btn.textContent='展开更多（已显示 '+next+' / '+rows.length.toLocaleString()+'）';
+      }};
+      grp.appendChild(btn);
+    }}
+    frag.appendChild(grp);
+  }}
+  $list.appendChild(frag);
+  $cnt.textContent='找到 '+filtered.length.toLocaleString()+' 条，分 '+order.length+' 个朝代'+(fullMode?'（全文）':'');
 }}
 function apply(){{
-  const kw=$q.value.trim(); const book=$book.value; const dyn=$dyn.value;
-  let pool = INDEX;
-  if(dyn) pool = pool.filter(r=>r[4]===dyn);
+  const kw=$q.value.trim(); const book=$book.value;
+  let pool = activeDyn ? INDEX.filter(r=>(r[4]||'年代不详')===activeDyn) : INDEX;
   if(book) pool = pool.filter(r=>r[1]===book);
-  if(!kw){{ filtered=pool; draw(true); return; }}
+  if(!kw){{ filtered=pool; regroup(); draw(); return; }}
   const k=kw.toLowerCase();
   if(!fullMode){{
     filtered=pool.filter(r=>(r[1]+' '+r[2]+' '+r[3]+' '+(r[4]||'')).toLowerCase().includes(k));
-    draw(true); return;
+    regroup(); draw(); return;
   }}
   // 全文检索：需要所有分片
   filtered=[]; let done=0;
@@ -274,21 +311,25 @@ function apply(){{
       const c=cache[findShard(r[0])]?.[String(r[0])]||'';
       if((r[1]+' '+r[2]+' '+c).toLowerCase().includes(k)) filtered.push(r);
     }}
-    draw(true);
+    regroup(); draw();
   }})();
+}}
+function setDyn(d){{
+  activeDyn=d;
+  $tabs.querySelectorAll('.g-tab').forEach(b=>b.classList.toggle('active', b.dataset.dyn===d));
+  apply();
 }}
 let timer=null;
 $q.oninput=()=>{{clearTimeout(timer);timer=setTimeout(apply,220);}};
-$dyn.onchange=apply;
 $book.onchange=apply;
 $full.onchange=()=>{{fullMode=$full.checked;apply();}};
-$moreBtn.onclick=()=>draw(false);
+$tabs.onclick=(e)=>{{const b=e.target.closest('.g-tab');if(b) setDyn(b.dataset.dyn);}};
 loadIndex();
 </script>"""
     ld = {'@context': 'https://schema.org', '@type': 'WebSite', 'name': '古籍全文检索',
           'url': core.SITE_URL + '/db/guji.html', 'description': f'中医古籍细条目全文检索，收录 {n:,} 条。'}
     return core.page('古籍全文检索 · ' + f'{n:,} 条细条目',
-                     f'中医百草林古籍全文检索库，收录 {n:,} 条古籍细条目，可按书名、篇名、正文关键词检索。',
+                     f'中医百草林古籍全文检索库，收录 {n:,} 条古籍细条目，可按朝代切换、书名、正文关键词检索。',
                      body, core.SITE_URL + '/db/guji.html', jsonld=ld)
 
 def build_index(counts, guji_count=0):
